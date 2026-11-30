@@ -25,7 +25,7 @@ struct PromptEditor: View {
                     .font(.system(size: 19, design: .serif))
                     .lineSpacing(7)
                     .scrollContentBackground(.hidden)
-                    .contentMargins(.bottom, 110, for: .scrollContent)
+                    .safeAreaPadding(.bottom, 96)
                     .focused($focus, equals: .body)
                     .overlay(alignment: .topLeading) {
                         if prompt.text.isEmpty {
@@ -48,10 +48,10 @@ struct PromptEditor: View {
         .onAppear(perform: focusTitleIfRequested)
         .onChange(of: store.titleFocusRequest) { focusTitleIfRequested() }
         .onChange(of: focus) { _, newValue in
-            store.isEditingText = newValue != nil
+            store.isEditorFocused = newValue != nil
         }
         .onDisappear {
-            store.isEditingText = false
+            store.isEditorFocused = false
         }
     }
 
@@ -162,7 +162,7 @@ private struct CopyCapsule: View {
         }
         .buttonStyle(.glassProminent)
         .controlSize(.extraLarge)
-        .tint(copied ? .green : nil)
+        .tint(copied ? Color.green.mix(with: .black, by: 0.22) : nil)
         .disabled(!prompt.canCopy)
         .help("Copy Prompt (⇧⌘C)")
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0.32), value: copied)

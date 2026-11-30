@@ -36,10 +36,22 @@ struct ContentView: View {
             store.undoManager = manager
         }
         .onChange(of: store.searchFocusRequest) {
-            isSearchFocused = true
+            guard !prompts.isEmpty else { return }
+            guard columnVisibility == .detailOnly else {
+                isSearchFocused = true
+                return
+            }
+            withAnimation(.smooth) { columnVisibility = .all }
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                isSearchFocused = true
+            }
+        }
+        .onDisappear {
+            store.saveNow()
         }
         .onChange(of: isSearchFocused) { _, focused in
-            store.isEditingText = focused
+            store.isSearchFocused = focused
         }
         #if DEBUG
         .preferredColorScheme(DebugOptions.colorScheme)

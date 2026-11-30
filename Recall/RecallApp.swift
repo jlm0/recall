@@ -27,9 +27,6 @@ struct RecallApp: App {
         Window("Recall", id: "main") {
             ContentView()
                 .environment(store)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    store.saveNow()
-                }
         }
         .modelContainer(container)
         .defaultSize(width: 980, height: 640)

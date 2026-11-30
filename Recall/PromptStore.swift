@@ -13,7 +13,10 @@ final class PromptStore {
         }
     }
     var searchText = ""
-    var isEditingText = false
+    var isSearchFocused = false
+    var isEditorFocused = false
+
+    var isEditingText: Bool { isSearchFocused || isEditorFocused }
 
     private(set) var copyCount = 0
     private(set) var lastCopiedID: UUID?
@@ -26,8 +29,17 @@ final class PromptStore {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var copiedTask: Task<Void, Never>?
 
+    @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+
     init(context: ModelContext) {
         self.context = context
+        terminationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveNow() }
+        }
     }
 
     var selectedPrompt: Prompt? { prompt(with: selection) }
