@@ -53,6 +53,14 @@ struct ContentView: View {
         .onChange(of: isSearchFocused) { _, focused in
             store.isSearchFocused = focused
         }
+        .alert(
+            isPresented: Binding { store.improveFailure != nil } set: { if !$0 { store.improveFailure = nil } },
+            error: store.improveFailure
+        ) { _ in
+            Button("OK") { store.improveFailure = nil }
+        } message: { failure in
+            if let suggestion = failure.recoverySuggestion { Text(suggestion) }
+        }
         #if DEBUG
         .preferredColorScheme(DebugOptions.colorScheme)
         #endif

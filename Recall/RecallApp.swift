@@ -8,9 +8,11 @@ struct RecallApp: App {
 
     init() {
         let inMemory = UserDefaults.standard.bool(forKey: "UseInMemoryStore")
-        let configuration = ModelConfiguration(isStoredInMemoryOnly: inMemory)
+        let configuration = inMemory
+            ? ModelConfiguration(isStoredInMemoryOnly: true)
+            : ModelConfiguration(url: Self.storeURL)
         do {
-            container = try ModelContainer(for: Prompt.self, configurations: configuration)
+            container = try ModelContainer(for: Prompt.self, PromptVersion.self, configurations: configuration)
         } catch {
             fatalError("Recall could not open its prompt library: \(error)")
         }
@@ -21,6 +23,12 @@ struct RecallApp: App {
         }
         #endif
         _store = State(initialValue: store)
+    }
+
+    private static var storeURL: URL {
+        let directory = URL.applicationSupportDirectory.appending(path: "Recall", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appending(path: "Recall.store")
     }
 
     var body: some Scene {

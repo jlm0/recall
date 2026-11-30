@@ -21,12 +21,22 @@ struct PromptCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!(selected?.canCopy ?? false))
 
+            Button("Improve with Claude") { store.improveSelected() }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(!(selected.map(store.canImprove) ?? false))
+
             Divider()
 
             Button(selected?.isFavorite == true ? "Remove from Favorites" : "Add to Favorites") {
                 store.toggleFavoriteSelected()
             }
             .keyboardShortcut("d")
+            .disabled(selected == nil)
+
+            Button(store.isHistoryVisible ? "Hide Version History" : "Show Version History") {
+                store.toggleHistory()
+            }
+            .keyboardShortcut("y")
             .disabled(selected == nil)
 
             Divider()

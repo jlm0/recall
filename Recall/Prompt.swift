@@ -9,6 +9,8 @@ final class Prompt {
     var isFavorite: Bool = false
     var createdAt: Date = Date.now
     var updatedAt: Date = Date.now
+    @Relationship(deleteRule: .cascade, inverse: \PromptVersion.prompt)
+    var versions: [PromptVersion]? = []
 
     init(
         uuid: UUID = UUID(),
@@ -92,6 +94,7 @@ struct PromptSnapshot: Sendable {
     let isFavorite: Bool
     let createdAt: Date
     let updatedAt: Date
+    let versions: [VersionSnapshot]
 
     init(_ prompt: Prompt) {
         uuid = prompt.uuid
@@ -100,6 +103,7 @@ struct PromptSnapshot: Sendable {
         isFavorite = prompt.isFavorite
         createdAt = prompt.createdAt
         updatedAt = prompt.updatedAt
+        versions = (prompt.versions ?? []).map(VersionSnapshot.init)
     }
 
     func makePrompt() -> Prompt {

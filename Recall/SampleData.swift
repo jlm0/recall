@@ -25,9 +25,24 @@ enum SampleData {
         ]
         for (title, text, favorite, offset) in samples {
             let date = Date.now.addingTimeInterval(offset)
-            context.insert(Prompt(title: title, text: text, isFavorite: favorite, createdAt: date, updatedAt: date))
+            let prompt = Prompt(title: title, text: text, isFavorite: favorite, createdAt: date, updatedAt: date)
+            context.insert(prompt)
+            if title == "Code review" { insertHistory(for: prompt, into: context) }
         }
         try? context.save()
+    }
+
+    private static func insertHistory(for prompt: Prompt, into context: ModelContext) {
+        let history: [(String, VersionOrigin, TimeInterval)] = [
+            ("Review this diff and tell me what's wrong with it.", .edited, -86400 * 3),
+            ("Review the following diff as a senior engineer. Point out bugs and readability issues.", .edited, -86400),
+            (prompt.text, .improved, -600),
+        ]
+        for (text, origin, offset) in history {
+            let version = PromptVersion(title: prompt.title, text: text, createdAt: .now.addingTimeInterval(offset), origin: origin)
+            context.insert(version)
+            version.prompt = prompt
+        }
     }
 }
 #endif

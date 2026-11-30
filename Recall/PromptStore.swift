@@ -9,7 +9,9 @@ final class PromptStore {
     var selection: UUID? {
         didSet {
             guard oldValue != selection else { return }
+            if let previous = prompt(with: oldValue) { checkpoint(previous) }
             discardIfBlank(oldValue)
+            selectedVersionID = isHistoryVisible ? selectedPrompt.flatMap(defaultComparison(for:))?.uuid : nil
         }
     }
     var searchText = ""
@@ -25,20 +27,25 @@ final class PromptStore {
     private(set) var searchFocusRequest = 0
     var pendingTitleFocus: UUID?
 
+    var isHistoryVisible = false
+    var selectedVersionID: UUID?
+    private(set) var editorRevision = 0
+    private(set) var improvingIDs: Set<UUID> = []
+    var improveFailure: ClaudeRewriter.Failure?
+
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var copiedTask: Task<Void, Never>?
 
-    @ObservationIgnored private var terminationObserver: NSObjectProtocol?
+    @ObservationIgnored private var improveTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     init(context: ModelContext) {
         self.context = context
-        terminationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveNow() }
+        for name in [NSApplication.willTerminateNotification, NSApplication.didResignActiveNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.checkpointSelected() }
+            })
         }
     }
 
@@ -114,6 +121,7 @@ final class PromptStore {
     }
 
     func delete(_ prompt: Prompt) {
+        cancelImprove(prompt)
         let snapshot = PromptSnapshot(prompt)
         let wasSelected = selection == prompt.uuid
         let next = wasSelected ? neighbor(of: prompt) : nil
@@ -166,6 +174,11 @@ final class PromptStore {
         withAnimation(.snappy) {
             context.insert(prompt)
         }
+        for version in snapshot.versions {
+            let restored = version.makeVersion()
+            context.insert(restored)
+            restored.prompt = prompt
+        }
         saveNow()
         searchText = ""
         selection = prompt.uuid
@@ -175,6 +188,171 @@ final class PromptStore {
             }
         }
         undoManager?.setActionName(String(localized: "Delete Prompt"))
+    }
+
+    func versions(of prompt: Prompt) -> [PromptVersion] {
+        (prompt.versions ?? []).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    func version(with id: UUID?) -> PromptVersion? {
+        guard let id else { return nil }
+        var descriptor = FetchDescriptor<PromptVersion>(predicate: #Predicate { $0.uuid == id })
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
+
+    func hasUncheckpointedChanges(_ prompt: Prompt) -> Bool {
+        guard let latest = versions(of: prompt).first else { return !prompt.isBlank }
+        return !latest.matches(prompt)
+    }
+
+    @discardableResult
+    func checkpoint(_ prompt: Prompt, origin: VersionOrigin = .edited) -> PromptVersion? {
+        guard !prompt.isBlank, hasUncheckpointedChanges(prompt) else { return nil }
+        let previous = versions(of: prompt).first?.createdAt ?? .distantPast
+        let createdAt = max(Date.now, previous.addingTimeInterval(0.001))
+        let version = PromptVersion(title: prompt.title, text: prompt.text, createdAt: createdAt, origin: origin)
+        context.insert(version)
+        version.prompt = prompt
+        saveNow()
+        return version
+    }
+
+    func checkpointSelected() {
+        if let prompt = selectedPrompt { checkpoint(prompt) }
+        saveNow()
+    }
+
+    func toggleHistory() {
+        withAnimation(.smooth) {
+            isHistoryVisible.toggle()
+        }
+        if isHistoryVisible {
+            checkpointSelected()
+            selectedVersionID = selectedPrompt.flatMap(defaultComparison(for:))?.uuid
+        } else {
+            selectedVersionID = nil
+        }
+    }
+
+    private func defaultComparison(for prompt: Prompt) -> PromptVersion? {
+        let all = versions(of: prompt)
+        return all.first { !$0.matches(prompt) } ?? all.first
+    }
+
+    func restore(_ version: PromptVersion, of prompt: Prompt) {
+        guard !isImproving(prompt) else { return }
+        let state = RestoreState(
+            promptID: prompt.uuid,
+            versionID: version.uuid,
+            title: prompt.title,
+            text: prompt.text,
+            updatedAt: prompt.updatedAt,
+            removed: versions(of: prompt).filter { $0.createdAt > version.createdAt }.map(VersionSnapshot.init)
+        )
+        for newer in versions(of: prompt) where newer.createdAt > version.createdAt {
+            context.delete(newer)
+        }
+        prompt.title = version.title
+        prompt.text = version.text
+        prompt.updatedAt = .now
+        selectedVersionID = nil
+        editorRevision += 1
+        saveNow()
+        undoManager?.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.undoRestore(state) }
+        }
+        undoManager?.setActionName(String(localized: "Restore Version"))
+    }
+
+    private func undoRestore(_ state: RestoreState) {
+        guard let prompt = prompt(with: state.promptID) else { return }
+        prompt.title = state.title
+        prompt.text = state.text
+        prompt.updatedAt = state.updatedAt
+        for snapshot in state.removed {
+            let version = snapshot.makeVersion()
+            context.insert(version)
+            version.prompt = prompt
+        }
+        selection = prompt.uuid
+        selectedVersionID = isHistoryVisible ? state.versionID : nil
+        editorRevision += 1
+        saveNow()
+        undoManager?.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated {
+                guard let prompt = store.prompt(with: state.promptID),
+                      let version = store.version(with: state.versionID)
+                else { return }
+                store.restore(version, of: prompt)
+            }
+        }
+        undoManager?.setActionName(String(localized: "Restore Version"))
+    }
+
+    func isImproving(_ prompt: Prompt) -> Bool {
+        improvingIDs.contains(prompt.uuid)
+    }
+
+    func canImprove(_ prompt: Prompt) -> Bool {
+        prompt.canCopy && !isImproving(prompt)
+    }
+
+    func improveSelected() {
+        if let prompt = selectedPrompt { improve(prompt) }
+    }
+
+    func improve(_ prompt: Prompt) {
+        guard canImprove(prompt) else { return }
+        checkpoint(prompt)
+        let id = prompt.uuid
+        let draft = prompt.text
+        selectedVersionID = nil
+        improvingIDs.insert(id)
+        improveTasks[id] = Task { [weak self] in
+            let outcome: Result<String, any Error>
+            do {
+                outcome = .success(try await ClaudeRewriter.improve(draft))
+            } catch {
+                outcome = .failure(error)
+            }
+            self?.finishImprove(id, outcome: outcome)
+        }
+    }
+
+    func cancelImprove(_ prompt: Prompt) {
+        improveTasks[prompt.uuid]?.cancel()
+    }
+
+    private func finishImprove(_ id: UUID, outcome: Result<String, any Error>) {
+        improvingIDs.remove(id)
+        let cancelled = improveTasks[id]?.isCancelled ?? true
+        improveTasks[id] = nil
+        guard !cancelled else { return }
+        switch outcome {
+        case .success(let improved):
+            guard let prompt = prompt(with: id), improved != prompt.text else { return }
+            let original = versions(of: prompt).first { $0.matches(prompt) }
+            prompt.text = improved
+            prompt.updatedAt = .now
+            checkpoint(prompt, origin: .improved)
+            editorRevision += 1
+            if let originalID = original?.uuid {
+                undoManager?.registerUndo(withTarget: self) { store in
+                    MainActor.assumeIsolated {
+                        guard let prompt = store.prompt(with: id), let original = store.version(with: originalID) else { return }
+                        store.restore(original, of: prompt)
+                    }
+                }
+                undoManager?.setActionName(String(localized: "Improve with Claude"))
+            }
+        case .failure(let error as ClaudeRewriter.Failure):
+            improveFailure = error
+        case .failure(is CancellationError):
+            break
+        case .failure(let error):
+            improveFailure = .cli(error.localizedDescription)
+        }
     }
 
     private func neighbor(of prompt: Prompt) -> Prompt? {
@@ -193,4 +371,14 @@ final class PromptStore {
         }
         saveNow()
     }
+}
+
+
+private struct RestoreState: Sendable {
+    let promptID: UUID
+    let versionID: UUID
+    let title: String
+    let text: String
+    let updatedAt: Date
+    let removed: [VersionSnapshot]
 }

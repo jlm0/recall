@@ -17,32 +17,29 @@ struct PromptEditor: View {
         GeometryReader { proxy in
             let side = max(32, (proxy.size.width - Self.readingWidth) / 2)
 
-            VStack(alignment: .leading, spacing: 14) {
-                header
-                    .padding(.horizontal, side + Self.textInset)
-
-                TextEditor(text: text)
-                    .font(.system(size: 19, design: .serif))
-                    .lineSpacing(7)
-                    .scrollContentBackground(.hidden)
-                    .safeAreaPadding(.bottom, 96)
-                    .focused($focus, equals: .body)
-                    .overlay(alignment: .topLeading) {
-                        if prompt.text.isEmpty {
-                            Text("Write the prompt you want to keep…")
-                                .font(.system(size: 19, design: .serif))
-                                .foregroundStyle(.tertiary)
-                                .padding(.leading, Self.textInset)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .padding(.horizontal, side)
+            Group {
+                if let version = comparedVersion {
+                    VersionDiffView(prompt: prompt, version: version, horizontalInset: side)
+                } else {
+                    editor(side: side)
+                }
             }
             .padding(.top, 22)
         }
         .overlay(alignment: .bottom) {
-            CopyCapsule(prompt: prompt)
-                .padding(.bottom, 26)
+            Group {
+                if store.isImproving(prompt) {
+                    ImprovingCapsule(prompt: prompt)
+                } else if comparedVersion == nil {
+                    CopyCapsule(prompt: prompt)
+                }
+            }
+            .padding(.bottom, 26)
+            .transition(.blurReplace)
+        }
+        .animation(.smooth, value: store.isImproving(prompt))
+        .inspector(isPresented: historyBinding) {
+            HistoryInspector(prompt: prompt)
         }
         .toolbar { toolbar }
         .onAppear(perform: focusTitleIfRequested)
@@ -52,6 +49,53 @@ struct PromptEditor: View {
         }
         .onDisappear {
             store.isEditorFocused = false
+        }
+    }
+
+    private var comparedVersion: PromptVersion? {
+        guard store.isHistoryVisible,
+              let version = store.version(with: store.selectedVersionID),
+              version.prompt?.uuid == prompt.uuid,
+              !(version.matches(prompt) && store.versions(of: prompt).first?.uuid == version.uuid)
+        else { return nil }
+        return version
+    }
+
+    private var historyBinding: Binding<Bool> {
+        Binding {
+            store.isHistoryVisible
+        } set: { newValue in
+            if newValue != store.isHistoryVisible { store.toggleHistory() }
+        }
+    }
+
+    private func editor(side: CGFloat) -> some View {
+        let improving = store.isImproving(prompt)
+        return VStack(alignment: .leading, spacing: 14) {
+            header
+                .padding(.horizontal, side + Self.textInset)
+                .disabled(improving)
+
+            TextEditor(text: text)
+                .font(.system(size: 19, design: .serif))
+                .lineSpacing(7)
+                .scrollContentBackground(.hidden)
+                .safeAreaPadding(.bottom, 96)
+                .focused($focus, equals: .body)
+                .overlay(alignment: .topLeading) {
+                    if prompt.text.isEmpty {
+                        Text("Write the prompt you want to keep…")
+                            .font(.system(size: 19, design: .serif))
+                            .foregroundStyle(.tertiary)
+                            .padding(.leading, Self.textInset)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.horizontal, side)
+                .id(store.editorRevision)
+                .disabled(improving)
+                .opacity(improving ? 0.45 : 1)
+                .animation(.smooth, value: improving)
         }
     }
 
@@ -86,6 +130,16 @@ struct PromptEditor: View {
 
         ToolbarSpacer(.flexible)
 
+        ToolbarItem {
+            Button("Improve with Claude", systemImage: "sparkles") {
+                store.improve(prompt)
+            }
+            .disabled(!store.canImprove(prompt))
+            .help("Improve with Claude (⇧⌘I)")
+        }
+
+        ToolbarSpacer(.fixed)
+
         ToolbarItemGroup {
             Button {
                 store.toggleFavorite(prompt)
@@ -103,6 +157,11 @@ struct PromptEditor: View {
                 store.delete(prompt)
             }
             .help("Delete Prompt (⌘⌫)")
+
+            Button("History", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") {
+                store.toggleHistory()
+            }
+            .help(store.isHistoryVisible ? "Hide Version History (⌘Y)" : "Show Version History (⌘Y)")
         }
     }
 
@@ -166,5 +225,30 @@ private struct CopyCapsule: View {
         .disabled(!prompt.canCopy)
         .help("Copy Prompt (⇧⌘C)")
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0.32), value: copied)
+    }
+}
+
+private struct ImprovingCapsule: View {
+    let prompt: Prompt
+    @Environment(PromptStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Improving with Claude…")
+                .font(.body.weight(.medium))
+            Button("Cancel") {
+                store.cancelImprove(prompt)
+            }
+            .buttonStyle(.glass)
+            .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .contain)
     }
 }
