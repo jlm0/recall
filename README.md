@@ -14,7 +14,7 @@ Recall is built with SwiftUI and SwiftData. Your library stays on your Mac: no a
 - Copy from the floating Copy Prompt button, the copy button on any row, or the keyboard.
 - Deleting a prompt can be undone.
 - Each prompt keeps a version history. Open it to compare any version with the current text, and restore a version to return to it. Restoring removes every newer version.
-- Improve with Claude turns a rough idea into a finished, ready-to-paste prompt: it spells out the criteria an expert would apply and the output you want, with no placeholders to fill in. It runs the `claude` command-line tool from [Claude Code](https://claude.com/claude-code) with your Claude Code sign-in, using Claude Sonnet 5.5 at low effort, and counts toward your Claude usage. The version before the rewrite stays in the history.
+- Improve with Claude turns a rough idea into a finished, ready-to-paste prompt: one structured paragraph built around what you want done. It works out where the prompt will run (a fresh chat, an ongoing session, or a coding agent such as Claude Code), adds the method an expert would use, and keeps every specific you gave, with no placeholders to fill in. To refine a prompt, write the new requirements under it and improve it again. It runs the `claude` command-line tool from [Claude Code](https://claude.com/claude-code) with your Claude Code sign-in, using Claude Sonnet 5.5 at low effort, and counts toward your Claude usage. The version before the rewrite stays in the history.
 
 ![Version history comparing an earlier version with the current prompt](docs/history.png)
 
